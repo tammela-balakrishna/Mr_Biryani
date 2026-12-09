@@ -40,7 +40,7 @@ const promises = [
 
 function About() {
   return (
-    <main className="min-h-screen overflow-hidden text-white relative">
+    <main className="theme-media min-h-screen overflow-hidden text-white relative">
       <MotionStyles />
       
       {/* Global Background Image & Overlay */}

@@ -205,7 +205,13 @@ export default function CashierDashboard() {
 
       const rec = await ordersApi.receipt(branchId, bill.id)
       setReceipt(rec)
-      setNotice(`Recorded payment of ₹${money(numAmount)} via ${method}.`)
+      const appliedAmount = Math.min(numAmount, Number(bill.due))
+      const changeAmount = method === 'CASH' ? Math.max(0, numAmount - appliedAmount) : 0
+      setNotice(
+        changeAmount > 0
+          ? `Received ₹${money(numAmount)} via CASH. Applied ₹${money(appliedAmount)} and returned ₹${money(changeAmount)} change.`
+          : `Recorded payment of ₹${money(appliedAmount)} via ${method}.`
+      )
       await load()
     } catch (err) {
       setError(errorText(err, 'Payment could not be recorded.'))
@@ -898,7 +904,7 @@ export default function CashierDashboard() {
                       <div
                         key={tbl.id}
                         className={`flex flex-col justify-between rounded-xl border p-3.5 transition ${isOccupied
-                          ? 'border-[#D4A63A]/50 bg-gradient-to-br from-[#1c1611] to-[#12100e] shadow-md'
+                          ? 'occupied-table-card border-[#D4A63A]/50 bg-gradient-to-br from-[#1c1611] to-[#12100e] shadow-md'
                           : isCleaning
                             ? 'border-rose-500/30 bg-rose-950/15'
                             : 'border-white/10 bg-[#111010]'
@@ -1319,6 +1325,11 @@ export default function CashierDashboard() {
                         </button>
                       ))}
                     </div>
+                    {method === 'CASH' && Number(amount) > Number(bill.due) && (
+                      <p className="text-xs font-semibold text-emerald-400">
+                        Change to return: ₹{money(Number(amount) - Number(bill.due))}
+                      </p>
+                    )}
                   </div>
 
                   <button
@@ -1437,11 +1448,25 @@ export default function CashierDashboard() {
                   <div className="space-y-1 text-[11px]">
                     <p className="font-bold text-neutral-800">Payments Tendered:</p>
                     {receipt.payments?.map((p) => (
-                      <div key={p.id} className="flex justify-between text-neutral-600">
-                        <span>
-                          {p.method} ({timeOf(p.created_at || p.createdAt)})
-                        </span>
-                        <span className="font-bold text-black">₹{money(p.amount)}</span>
+                      <div key={p.id}>
+                        <div className="flex justify-between text-neutral-600">
+                          <span>
+                            {p.method} ({timeOf(p.created_at || p.createdAt)})
+                          </span>
+                          <span className="font-bold text-black">₹{money(p.amount)}</span>
+                        </div>
+                        {Number(p.change_amount) > 0 && (
+                          <>
+                            <div className="flex justify-between text-neutral-600">
+                              <span>Cash received:</span>
+                              <span>₹{money(p.tendered_amount)}</span>
+                            </div>
+                            <div className="flex justify-between font-bold text-emerald-700">
+                              <span>Change returned:</span>
+                              <span>₹{money(p.change_amount)}</span>
+                            </div>
+                          </>
+                        )}
                       </div>
                     ))}
                     <div className="flex justify-between font-bold text-neutral-800 border-t border-neutral-200 pt-1">

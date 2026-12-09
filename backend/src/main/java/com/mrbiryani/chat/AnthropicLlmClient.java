@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 
 import org.springframework.beans.factory.annotation.Value;
+import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
 import org.springframework.stereotype.Component;
 
 import tools.jackson.databind.ObjectMapper;
@@ -18,6 +19,7 @@ import tools.jackson.databind.ObjectMapper;
  * read from the server environment and never sent to clients.
  */
 @Component
+@ConditionalOnProperty(name = "app.chat.llm.provider", havingValue = "anthropic", matchIfMissing = true)
 public class AnthropicLlmClient implements LlmClient {
 
     private static final URI ENDPOINT = URI.create("https://api.anthropic.com/v1/messages");

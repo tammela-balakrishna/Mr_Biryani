@@ -30,6 +30,7 @@ import tools.jackson.databind.ObjectMapper;
  */
 @SpringBootTest(properties = {
         "JWT_SECRET=test-secret-test-secret-test-secret-123456",
+        "app.chat.llm.provider=anthropic",
         "app.chat.llm.api-key=",
 })
 @Testcontainers

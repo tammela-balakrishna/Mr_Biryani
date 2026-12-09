@@ -25,7 +25,8 @@ public class BillingService {
     public record BillView(UUID id, UUID orderId, UUID branchId, BigDecimal subtotal, BigDecimal taxTotal,
             BigDecimal total, BigDecimal paid, BigDecimal due, String status) {}
 
-    public record PaymentView(UUID id, UUID billId, String method, BigDecimal amount, Instant createdAt) {}
+    public record PaymentView(UUID id, UUID billId, String method, BigDecimal amount, BigDecimal tenderedAmount,
+            BigDecimal changeAmount, Instant createdAt) {}
 
     public record RefundView(UUID id, UUID paymentId, BigDecimal amount, String reason, String status) {}
 
@@ -90,15 +91,18 @@ public class BillingService {
         if (amount == null || amount.signum() <= 0) throw ApiException.badRequest("Amount must be positive");
         BigDecimal total = (BigDecimal) locked[1];
         BigDecimal due = total.subtract(netPaid(billId));
-        if (amount.setScale(2).compareTo(due) > 0) {
+        BigDecimal tenderedAmount = amount.setScale(2);
+        if (!"CASH".equals(method) && tenderedAmount.compareTo(due) > 0) {
             throw ApiException.conflict("Amount exceeds the balance due of " + due.toPlainString());
         }
+        BigDecimal appliedAmount = tenderedAmount.min(due);
 
         UUID paymentId = UUID.randomUUID();
-        jdbc.sql("INSERT INTO payments (id, bill_id, method, amount, idempotency_key, recorded_by) "
-                + "VALUES (:id, :bill, :m, :a, :k, :actor)")
+        jdbc.sql("INSERT INTO payments (id, bill_id, method, amount, tendered_amount, idempotency_key, recorded_by) "
+                + "VALUES (:id, :bill, :m, :a, :tendered, :k, :actor)")
                 .param("id", paymentId).param("bill", billId).param("m", method)
-                .param("a", amount.setScale(2)).param("k", idempotencyKey).param("actor", actorId).update();
+                .param("a", appliedAmount).param("tendered", tenderedAmount)
+                .param("k", idempotencyKey).param("actor", actorId).update();
         if (netPaid(billId).compareTo(total) >= 0) {
             jdbc.sql("UPDATE bills SET status = 'PAID' WHERE id = :id").param("id", billId).update();
             var orderRow = jdbc.sql("SELECT o.id, o.status, o.table_id FROM orders o JOIN bills b ON b.order_id = o.id WHERE b.id = :id")
@@ -229,7 +233,9 @@ public class BillingService {
     /** Receipt: totals, every tender recorded against the bill, and approved refunds. */
     public Map<String, Object> receipt(UUID branchId, UUID billId) {
         BillView bill = bill(branchId, billId);
-        List<Map<String, Object>> payments = jdbc.sql("SELECT id, method, amount, created_at FROM payments "
+        List<Map<String, Object>> payments = jdbc.sql("SELECT id, method, amount, "
+                + "COALESCE(tendered_amount, amount) AS tendered_amount, "
+                + "GREATEST(COALESCE(tendered_amount, amount) - amount, 0) AS change_amount, created_at FROM payments "
                 + "WHERE bill_id = :b ORDER BY created_at").param("b", billId).query().listOfRows();
         List<Map<String, Object>> refunds = jdbc.sql("SELECT r.id, r.amount, r.reason, r.decided_at FROM refunds r "
                 + "JOIN payments p ON p.id = r.payment_id WHERE p.bill_id = :b AND r.status = 'APPROVED' ORDER BY r.decided_at")
@@ -263,10 +269,13 @@ public class BillingService {
     }
 
     private PaymentView payment(UUID id) {
-        return jdbc.sql("SELECT id, bill_id, method, amount, created_at FROM payments WHERE id = :id")
+        return jdbc.sql("SELECT id, bill_id, method, amount, COALESCE(tendered_amount, amount) AS tendered_amount, "
+                + "GREATEST(COALESCE(tendered_amount, amount) - amount, 0) AS change_amount, created_at "
+                + "FROM payments WHERE id = :id")
                 .param("id", id)
                 .query((rs, i) -> new PaymentView(rs.getObject("id", UUID.class), rs.getObject("bill_id", UUID.class),
-                        rs.getString("method"), rs.getBigDecimal("amount"), rs.getTimestamp("created_at").toInstant()))
+                        rs.getString("method"), rs.getBigDecimal("amount"), rs.getBigDecimal("tendered_amount"),
+                        rs.getBigDecimal("change_amount"), rs.getTimestamp("created_at").toInstant()))
                 .single();
     }
 

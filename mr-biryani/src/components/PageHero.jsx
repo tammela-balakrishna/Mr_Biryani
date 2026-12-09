@@ -23,6 +23,8 @@ function PageHero({
   return (
     <section
       className={`relative isolate flex items-center justify-center overflow-hidden bg-[#080808] px-5 text-center ${
+        backgroundImage ? 'theme-media' : ''
+      } ${
         compact ? 'min-h-[280px] py-16' : 'min-h-[380px] py-24'
       }`}
     >

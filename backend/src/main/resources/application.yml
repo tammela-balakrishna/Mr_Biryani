@@ -56,8 +56,11 @@ springdoc:
 
 # Assistant (step 14). Model key comes from the server environment only.
 app.chat.enabled: ${CHAT_ENABLED:true}
+app.chat.llm.provider: ${CHAT_PROVIDER:gemini}
 app.chat.llm.api-key: ${ANTHROPIC_API_KEY:}
 app.chat.llm.model: ${CHAT_MODEL:claude-sonnet-5-5}
+app.chat.llm.gemini.api-key: ${GEMINI_API_KEY:}
+app.chat.llm.gemini.model: ${GEMINI_MODEL:gemini-3.8-flash}
 
 # Zoho Payments (test mode first). All values come from the environment; the defaults are blank,
 # so online payment stays disabled until the sandbox credentials are supplied.

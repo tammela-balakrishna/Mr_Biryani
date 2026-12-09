@@ -123,7 +123,7 @@ class OperationsIntegrationTest {
     }
 
     @Test
-    void splitPaymentsSettleTheBillAndOverpaymentIsRefused() throws Exception {
+    void splitPaymentsSettleTheBillAndNonCashOverpaymentIsRefused() throws Exception {
         String cashier = staff("CASHIER", mainBranch);
         String billId = bill(cashier, orderTotal210());
         org.assertj.core.api.Assertions.assertThat(pay(cashier, billId, "CASH", "100.00").getResponse().getStatus()).isEqualTo(201);
@@ -136,6 +136,29 @@ class OperationsIntegrationTest {
                 .andExpect(jsonPath("$.data.status").value("PAID"))
                 .andExpect(jsonPath("$.data.due").value(0));
         org.assertj.core.api.Assertions.assertThat(pay(cashier, billId, "CASH", "1.00").getResponse().getStatus()).isEqualTo(409);
+    }
+
+    @Test
+    void cashOverpaymentReturnsChangeAndPersistsItOnTheReceipt() throws Exception {
+        String cashier = staff("CASHIER", mainBranch);
+        String billId = bill(cashier, orderTotal210());
+
+        org.assertj.core.api.Assertions.assertThat(pay(cashier, billId, "CARD", "250.00").getResponse().getStatus())
+                .isEqualTo(409);
+
+        mvc.perform(withAuth(post("/api/v1/branches/" + mainBranch + "/bills/" + billId + "/payments"), cashier)
+                .contentType(MediaType.APPLICATION_JSON).header("Idempotency-Key", "cash-change-" + UUID.randomUUID())
+                .content("{\"method\":\"CASH\",\"amount\":250.00}"))
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.data.amount").value(210.00))
+                .andExpect(jsonPath("$.data.tenderedAmount").value(250.00))
+                .andExpect(jsonPath("$.data.changeAmount").value(40.00));
+
+        mvc.perform(withAuth(get("/api/v1/branches/" + mainBranch + "/bills/" + billId + "/receipt"), cashier))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.paid").value(210.00))
+                .andExpect(jsonPath("$.data.payments[0].tendered_amount").value(250.00))
+                .andExpect(jsonPath("$.data.payments[0].change_amount").value(40.00));
     }
 
     @Test

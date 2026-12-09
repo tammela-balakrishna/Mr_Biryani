@@ -85,7 +85,7 @@ function Menu() {
   }
 
   return (
-    <main className="min-h-screen text-white relative overflow-hidden">
+    <main className="theme-media min-h-screen text-white relative overflow-hidden">
       <MotionStyles />
 
       <div 

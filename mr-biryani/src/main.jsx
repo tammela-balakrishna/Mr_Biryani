@@ -7,6 +7,7 @@ import './index.css'
 import App from './App.jsx'
 import { AuthProvider } from './auth/AuthContext'
 import { BranchProvider } from './context/BranchContext'
+import { ThemeProvider } from './context/ThemeProvider'
 import { queryClient } from './queryClient'
 
 createRoot(document.getElementById('root')).render(
@@ -14,9 +15,11 @@ createRoot(document.getElementById('root')).render(
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
         <AuthProvider>
-          <BranchProvider>
-            <App />
-          </BranchProvider>
+          <ThemeProvider>
+            <BranchProvider>
+              <App />
+            </BranchProvider>
+          </ThemeProvider>
         </AuthProvider>
       </BrowserRouter>
     </QueryClientProvider>

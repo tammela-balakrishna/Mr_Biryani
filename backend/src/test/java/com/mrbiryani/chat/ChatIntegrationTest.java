@@ -29,6 +29,8 @@ import com.jayway.jsonpath.JsonPath;
         "app.auth-rate-limit-per-window=1000",
         "app.seed.admin-email=admin@example.com",
         "app.seed.admin-password=ChangeMe-Admin-123",
+        "app.chat.llm.provider=anthropic",
+        "app.chat.llm.api-key=",
 })
 @AutoConfigureMockMvc
 @Testcontainers

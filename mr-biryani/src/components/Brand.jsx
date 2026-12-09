@@ -1,6 +1,7 @@
 import { Link } from 'react-router-dom'
 import { LogoBadge, BrandLogo } from './Logo'
 import BRAND from '../config/brand'
+import { useTheme } from '../context/useTheme'
 
 /* Clickable logo for the Navbar, Sidebar, and Footer. */
 
@@ -12,6 +13,9 @@ function Brand({
   tone = BRAND.tone,
   className = '',
 }) {
+  const { theme } = useTheme()
+  const logoTone = theme === 'light' ? 'light' : tone
+
   return (
     <Link
       to={to}
@@ -21,7 +25,7 @@ function Brand({
     >
       {showText ? (
         <BrandLogo
-          tone={tone}
+          tone={logoTone}
           className={`w-auto transition-all duration-300 ${
             compact ? 'h-11 sm:h-12' : 'h-14 sm:h-16'
           }`}

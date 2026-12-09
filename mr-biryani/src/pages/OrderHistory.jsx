@@ -18,6 +18,7 @@ import BranchSelector from '../components/BranchSelector'
 import BRAND from '../config/brand'
 import { useAuth } from '../auth/AuthContext'
 import { useBranchContext } from '../context/BranchContext'
+import { useTheme } from '../context/useTheme'
 import { api, ApiError } from '../api/client'
 import { ordersApi } from '../api/staff'
 
@@ -63,7 +64,8 @@ function OrderHistoryContent() {
     reportBranchDenied,
   } = useBranchContext()
   const t = BRAND.theme
-  const statusStyles = t.isDark ? STATUS_STYLES_DARK : STATUS_STYLES_LIGHT
+  const { theme } = useTheme()
+  const statusStyles = theme === 'dark' ? STATUS_STYLES_DARK : STATUS_STYLES_LIGHT
 
   const [orders, setOrders] = useState(null)
   const [loading, setLoading] = useState(false)

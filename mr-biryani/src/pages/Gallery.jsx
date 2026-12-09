@@ -83,7 +83,7 @@ export default function Gallery() {
 
   return (
     <main 
-      className="min-h-screen relative pt-12 pb-24 px-4 md:px-8 font-sans overflow-x-hidden"
+      className="theme-media min-h-screen relative pt-12 pb-24 px-4 md:px-8 font-sans overflow-x-hidden"
       style={{
         backgroundImage: `url('${IMG.bg}')`,
         backgroundSize: 'cover',

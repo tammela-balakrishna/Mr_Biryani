@@ -19,6 +19,7 @@ import org.testcontainers.junit.jupiter.Testcontainers;
  */
 @SpringBootTest(properties = {
         "JWT_SECRET=test-secret-test-secret-test-secret-123456",
+        "app.chat.llm.provider=anthropic",
 })
 @Testcontainers
 class ClaudeLiveEvaluationTest {

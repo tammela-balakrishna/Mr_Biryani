@@ -23,6 +23,7 @@ import BranchSelector from './BranchSelector'
 import BRAND from '../config/brand'
 import { useAuth } from '../auth/AuthContext'
 import { getCart } from '../utils/cart'
+import SwitchMode from './SwitchMode'
 
 export default function Sidebar() {
   const [mobileOpen, setMobileOpen] = useState(false)
@@ -91,6 +92,10 @@ export default function Sidebar() {
       {/* Active physical shop selector when multiple shops exist */}
       <div className="px-4 pt-3 empty:hidden">
         <BranchSelector className="w-full" />
+      </div>
+      <div className="flex items-center justify-between px-5 pt-4">
+        <span className={`text-xs font-semibold ${t.textMuted}`}>Appearance</span>
+        <SwitchMode width={56} height={28} />
       </div>
 
       {/* Nav Links Sections */}
@@ -267,6 +272,7 @@ export default function Sidebar() {
         <Brand to="/" compact showText tone={BRAND.tone} />
 
         <div className="flex items-center gap-2">
+          <SwitchMode width={48} height={24} />
           {canOrder && (
             <Link
               to="/order"

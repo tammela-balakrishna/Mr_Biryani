@@ -4,6 +4,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query'
 import { CalendarDays, Clock3, Users, CheckCircle2, MapPin } from 'lucide-react'
 import ProtectedRoute from '../components/ProtectedRoute'
 import BRAND from '../config/brand'
+import { useTheme } from '../context/useTheme'
 import { useAuth } from '../auth/AuthContext'
 import { useBranchContext } from '../context/BranchContext'
 import { api, ApiError } from '../api/client'
@@ -30,6 +31,7 @@ function ReservationsContent() {
     error: branchError,
   } = useBranchContext()
   const t = BRAND.theme
+  const { theme } = useTheme()
 
   const canReserve = hasPermission('reservations.manage_own') || hasPermission('reservations.create')
   const [form, setForm] = useState({ date: '', time: '19:00', guests: '2', tableId: '', notes: '' })
@@ -156,7 +158,7 @@ function ReservationsContent() {
     return <Navigate to={isStaff ? '/dashboard' : '/'} replace />
   }
 
-  const colorSchemeClass = t.isDark ? '[color-scheme:dark]' : '[color-scheme:light]'
+  const colorSchemeClass = theme === 'dark' ? '[color-scheme:dark]' : '[color-scheme:light]'
 
   return (
     <main className={`min-h-screen px-4 py-16 sm:px-6 ${t.pageBg}`}>

@@ -6,6 +6,7 @@ import BranchSelector from './BranchSelector'
 import BRAND from '../config/brand'
 import { useAuth } from '../auth/AuthContext'
 import { getCart } from '../utils/cart'
+import SwitchMode from './SwitchMode'
 
 const navLinks = [
   ['Home', '/'],
@@ -87,6 +88,7 @@ function Navbar() {
         </div>
         <div className="hidden items-center gap-3 lg:flex">
           <BranchSelector compact />
+          <SwitchMode width={56} height={28} />
           <Link to="/order" aria-label={`Cart with ${count} items`} className={`relative p-2 ${t.navbarLinkIdle}`}>
             <ShoppingBag size={21} />
             {count > 0 && (
@@ -119,6 +121,10 @@ function Navbar() {
           <div className="flex flex-col gap-1 px-5 py-5">
             <div className="px-4 pb-2">
               <BranchSelector compact className="w-full" />
+            </div>
+            <div className="flex items-center justify-between px-4 py-2">
+              <span className={`text-sm font-semibold ${t.textSecondary}`}>Appearance</span>
+              <SwitchMode width={64} height={32} />
             </div>
             {visibleNavLinks.map(([name, path]) => (
               <NavLink

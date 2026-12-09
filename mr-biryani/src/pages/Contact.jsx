@@ -66,7 +66,7 @@ export default function Contact() {
 
   return (
     <main
-      className="min-h-screen relative py-12 px-6"
+      className="theme-media min-h-screen relative py-12 px-6"
       style={{
         backgroundImage: `url('${IMG.bg}')`,
         backgroundSize: 'cover',

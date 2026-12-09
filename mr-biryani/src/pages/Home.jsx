@@ -218,7 +218,7 @@ export default function Home({ initialSection }) {
 
   return (
     <main
-      className="min-h-screen font-sans relative text-white"
+      className="theme-media min-h-screen font-sans relative text-white"
       style={{
         backgroundImage: `url('${IMG.bg}')`,
         backgroundSize: 'cover',

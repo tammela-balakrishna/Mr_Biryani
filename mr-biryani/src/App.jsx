@@ -1,3 +1,4 @@
+import { lazy, Suspense } from 'react'
 import { Routes, Route, Link, Navigate, useLocation } from 'react-router-dom'
 import Navbar from './components/Navbar'
 import Sidebar from './components/Sidebar'
@@ -5,6 +6,7 @@ import Footer from './components/Footer'
 import ScrollToTop from './components/ScrollToTop'
 import ProtectedRoute from './components/ProtectedRoute'
 import { useAuth } from './auth/AuthContext'
+import { useTheme } from './context/useTheme'
 import BRAND from './config/brand'
 import Home from './pages/Home'
 import Gallery from './pages/Gallery'
@@ -19,6 +21,22 @@ import OrderHistory from './pages/OrderHistory'
 import Reservations from './pages/Reservations'
 import Dashboard from './pages/Dashboard'
 import Admin from './pages/Admin'
+
+const ChatbotWidget = lazy(() => import('./components/ChatbotWidget.jsx'))
+
+const CHATBOT_HIDDEN_PATHS = new Set([
+  '/admin',
+  '/captain',
+  '/cashier',
+  '/dashboard',
+  '/manager',
+  '/orders',
+  '/profile',
+  '/receptionist',
+  '/reservations',
+  '/staff',
+  '/waiter',
+])
 
 function NotFound() {
   const t = BRAND.theme
@@ -40,14 +58,16 @@ function NotFound() {
 function App() {
   const location = useLocation()
   const { status } = useAuth()
+  const { theme } = useTheme()
   const isAuthed = status === 'authenticated'
   const authPage = ['/login', '/register'].includes(location.pathname)
+  const showChatbot = !CHATBOT_HIDDEN_PATHS.has(location.pathname)
 
   return (
     <div
-      data-theme={BRAND.theme.isDark ? 'dark' : 'light'}
+      data-theme={theme}
       data-restaurant={BRAND.restaurantCode}
-      className={`flex min-h-screen flex-col ${BRAND.theme.pageBg}`}
+      className={`app-shell flex min-h-screen flex-col ${BRAND.theme.pageBg}`}
     >
       <ScrollToTop />
       
@@ -84,6 +104,11 @@ function App() {
         </div>
         {!authPage && <Footer />}
       </div>
+      {showChatbot && (
+        <Suspense fallback={null}>
+          <ChatbotWidget />
+        </Suspense>
+      )}
     </div>
   )
 }
