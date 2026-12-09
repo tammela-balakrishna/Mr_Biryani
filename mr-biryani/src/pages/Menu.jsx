@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { ArrowRight, ShoppingBag, Check, ArrowLeft } from 'lucide-react'
 import { addToCart, getCart } from '../utils/cart'
-import { api } from '../api/client'
+import { useMenuQuery } from '../api/queries'
 import { useAuth } from '../auth/AuthContext'
 import { useBranchContext } from '../context/BranchContext'
 import { MotionStyles, Reveal, SafeImg } from '../components/Motion'
@@ -19,9 +19,13 @@ const images = {
 const imageFor = (name) => (/family/i.test(name) ? images.family : /starter/i.test(name) ? images.starters : images.biryani)
 
 function Menu() {
-  const [menu, setMenu] = useState(DEFAULT_MENU)
-  const [activeCategory, setActiveCategory] = useState(DEFAULT_MENU[0].name)
-  const [loadError, setLoadError] = useState('')
+  const menuQuery = useMenuQuery()
+  const liveCategories = menuQuery.data?.categories
+  const hasLiveMenu = Array.isArray(liveCategories) && liveCategories.length > 0
+  const menu = hasLiveMenu ? liveCategories : DEFAULT_MENU
+  const loadError =
+    menuQuery.isError && !hasLiveMenu ? 'Live menu could not be loaded. Showing the saved menu.' : ''
+  const [activeCategorySelection, setActiveCategorySelection] = useState(DEFAULT_MENU[0].name)
   const [cart, setCart] = useState(() => getCart())
   const [recentlyAddedId, setRecentlyAddedId] = useState(null)
   const navigate = useNavigate()
@@ -34,23 +38,6 @@ function Menu() {
   const { hasPermission } = useAuth()
 
   useEffect(() => {
-    api.get('/api/v1/menu')
-      .then((data) => {
-        if (data?.categories?.length > 0) {
-          setMenu(data.categories)
-          setActiveCategory((curr) => {
-            const exists = data.categories.some((c) => c.name === curr)
-            return exists ? curr : data.categories[0].name
-          })
-          setLoadError('')
-        }
-      })
-      .catch((err) => {
-        console.warn('Menu live sync notice:', err)
-      })
-  }, [])
-
-  useEffect(() => {
     const handleCartSync = () => setCart(getCart())
     window.addEventListener('cart-updated', handleCartSync)
     window.addEventListener('storage', handleCartSync)
@@ -61,19 +48,20 @@ function Menu() {
   }, [])
 
   const categories = menu.map((category) => category.name)
+  const activeCategory = categories.includes(activeCategorySelection)
+    ? activeCategorySelection
+    : categories[0] || ''
 
-  const filteredItems = useMemo(() => {
-    const category = menu.find((c) => c.name === activeCategory)
-    return (category?.items || []).map((item) => ({
-      id: item.id,
-      name: item.name,
-      subtitle: item.description || '',
-      price: item.price,
-      image: imageFor(activeCategory),
-      category: activeCategory,
-      available: item.available,
-    }))
-  }, [menu, activeCategory])
+  const category = menu.find((c) => c.name === activeCategory)
+  const filteredItems = (category?.items || []).map((item) => ({
+    id: item.id,
+    name: item.name,
+    subtitle: item.description || '',
+    price: item.price,
+    image: imageFor(activeCategory),
+    category: activeCategory,
+    available: item.available,
+  }))
 
   const totalCartCount = useMemo(() => cart.reduce((sum, item) => sum + item.quantity, 0), [cart])
   const totalCartPrice = useMemo(() => cart.reduce((sum, item) => sum + Number(item.price) * item.quantity, 0), [cart])
@@ -137,7 +125,7 @@ function Menu() {
                 <button
                   key={category}
                   type="button"
-                  onClick={() => setActiveCategory(category)}
+                  onClick={() => setActiveCategorySelection(category)}
                   className={`px-5 py-2 rounded-xl text-sm font-semibold transition-all duration-300 backdrop-blur-sm ${
                     isActive
                       ? 'bg-[#FFD700] text-black shadow-lg shadow-[#FFD700]/20'

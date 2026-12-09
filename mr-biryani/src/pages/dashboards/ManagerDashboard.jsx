@@ -1,17 +1,147 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useQueryClient } from '@tanstack/react-query'
 import { Plus, Search, Utensils, Layers, Eye, EyeOff, X, Edit3 } from 'lucide-react'
 import { ApiError } from '../../api/client'
+import { queryKeys } from '../../api/queries'
 import { useAuth } from '../../auth/AuthContext'
 import { floorApi, managerApi, menuApi, ordersApi, receptionApi } from '../../api/staff'
 import { useBranch, card, button, ghost, field, money, daysAgo, today, errorText, ORDER_NEXT, TABLE_STATUSES, timeOf } from './shared'
-import { Message, Shell, Empty } from './ui'
+import { Message, Shell, Empty, Pagination } from './ui'
 
 // Manager: the branch's day. "Needs attention" shows what is waiting; tabs and attention cards
 // are dynamically filtered to show only features permitted for the active role.
 const ROLES = ['WAITER', 'RECEPTIONIST', 'CAPTAIN', 'CASHIER']
-const STATUS_STYLE = { PENDING: 'text-[#D4A63A]', APPROVED: 'text-green-300', REJECTED: 'text-red-300' }
+const TABLE_STATUS_STYLE = {
+  AVAILABLE: 'border-green-500/30 bg-green-500/10 text-green-300',
+  OCCUPIED: 'border-red-500/30 bg-red-500/10 text-red-300',
+  RESERVED: 'border-blue-500/30 bg-blue-500/10 text-blue-300',
+  CLEANING: 'border-amber-500/30 bg-amber-500/10 text-amber-300',
+}
+const ORDER_STATUS_STYLE = {
+  PLACED: 'border-[#D4A63A]/30 bg-[#D4A63A]/10 text-[#E0B246]',
+  ACCEPTED: 'border-blue-500/30 bg-blue-500/10 text-blue-300',
+  PREPARING: 'border-blue-500/30 bg-blue-500/10 text-blue-300',
+  READY: 'border-green-500/30 bg-green-500/10 text-green-300',
+  SERVED: 'border-green-500/30 bg-green-500/10 text-green-300',
+  COMPLETED: 'border-green-500/30 bg-green-500/10 text-green-300',
+  CANCELLED: 'border-red-500/30 bg-red-500/10 text-red-300',
+}
+const ORDER_FILTERS = ['PLACED', 'ACCEPTED', 'PREPARING', 'READY', 'SERVED', 'COMPLETED', 'CANCELLED']
+const CARD_PAGE_SIZE = 6
+const stockSearchText = (item) => `${item.name} ${item.unit}`
+const stockMatchesFilter = (item, filter) =>
+  filter === 'ALL' || (filter === 'LOW' ? item.lowStock : !item.lowStock)
+const tableSearchText = (table) => `${table.label} ${table.waiter || ''} ${table.status}`
+const tableMatchesFilter = (table, filter) => filter === 'ALL' || table.status === filter
+const expenseSearchText = (expense) =>
+  `${expense.category} ${expense.description} ${expense.status} ${expense.amount}`
+const allCardsMatch = () => true
+const expenseMatchesFilter = (expense, filter) => filter === 'ALL' || expense.status === filter
+const refundSearchText = (refund) => `${refund.id} ${refund.reason} ${refund.amount}`
+const refundMatchesFilter = (refund, filter) =>
+  filter === 'ALL' || (filter === 'WITH_REASON' ? Boolean(refund.reason) : !refund.reason)
+const orderSearchText = (order) =>
+  `${order.id} ${order.status} ${order.total} ${order.tableLabel || ''} ${order.tableId || ''} ${(order.items || []).map((item) => item.name).join(' ')}`
+const orderMatchesFilter = (order, filter) => filter === 'ALL' || order.status === filter
+const dashboardCard = `${card} transition duration-200 hover:-translate-y-0.5 hover:border-[#D4A63A]/45 hover:shadow-lg hover:shadow-black/20 focus-within:ring-2 focus-within:ring-[#D4A63A]/30`
+const focusAction = 'transition focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4A63A] focus-visible:ring-offset-2 focus-visible:ring-offset-[#111010]'
+const primaryAction = `${button} ${focusAction}`
+const secondaryAction = `${ghost} ${focusAction}`
 const dayLabel = (iso) => new Date(iso + 'T00:00:00').toLocaleDateString([], { weekday: 'short' })
 const num = (v) => String(v).replace(/[^\d.]/g, '')
+
+function StatusBadge({ children, className = '' }) {
+  return (
+    <span className={`inline-flex items-center rounded-full border px-2.5 py-1 text-[11px] font-bold uppercase tracking-wide ${className}`}>
+      {children}
+    </span>
+  )
+}
+
+function useCardList(items, getSearchText, matchesFilter) {
+  const [search, setSearch] = useState('')
+  const [filter, setFilter] = useState('ALL')
+  const [page, setPage] = useState(1)
+
+  const filteredItems = useMemo(() => {
+    const query = search.trim().toLowerCase()
+    return items.filter((item) => {
+      const matchesSearch = !query || getSearchText(item).toLowerCase().includes(query)
+      return matchesSearch && matchesFilter(item, filter)
+    })
+  }, [items, search, filter, getSearchText, matchesFilter])
+
+  const totalPages = Math.max(1, Math.ceil(filteredItems.length / CARD_PAGE_SIZE))
+  const currentPage = Math.min(page, totalPages)
+  const visibleItems = useMemo(() => {
+    const start = (currentPage - 1) * CARD_PAGE_SIZE
+    return filteredItems.slice(start, start + CARD_PAGE_SIZE)
+  }, [filteredItems, currentPage])
+
+  return {
+    search,
+    setSearch: (value) => {
+      setSearch(value)
+      setPage(1)
+    },
+    filter,
+    setFilter: (value) => {
+      setFilter(value)
+      setPage(1)
+    },
+    currentPage,
+    setPage,
+    totalPages,
+    filteredItems,
+    visibleItems,
+  }
+}
+
+function CardListToolbar({ label, search, onSearchChange, count, filter, onFilterChange, filters }) {
+  return (
+    <div className="flex flex-col gap-3 rounded-xl border border-white/10 bg-[#141210] p-3 sm:flex-row sm:items-center">
+      <div className="relative min-w-0 flex-1">
+        <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-neutral-400" />
+        <input
+          type="search"
+          aria-label={`Search ${label}`}
+          placeholder={`Search ${label.toLowerCase()}...`}
+          value={search}
+          onChange={(event) => onSearchChange(event.target.value)}
+          className="w-full rounded-lg border border-white/10 bg-[#0A0A0A] py-2 pl-9 pr-9 text-sm text-white placeholder-neutral-500 outline-none transition focus:border-[#D4A63A] focus:ring-2 focus:ring-[#D4A63A]/20"
+        />
+        {search && (
+          <button
+            type="button"
+            aria-label={`Clear ${label} search`}
+            onClick={() => onSearchChange('')}
+            className="absolute right-2.5 top-1/2 -translate-y-1/2 rounded p-1 text-neutral-400 transition hover:text-white focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#D4A63A]"
+          >
+            <X size={14} />
+          </button>
+        )}
+      </div>
+      {filters && (
+        <label className="flex items-center gap-2 text-xs font-medium text-neutral-400">
+          <span>Filter</span>
+          <select
+            aria-label={`Filter ${label}`}
+            value={filter}
+            onChange={(event) => onFilterChange(event.target.value)}
+            className="min-w-32 rounded-lg border border-white/10 bg-[#0A0A0A] px-3 py-2 text-sm text-white outline-none transition focus:border-[#D4A63A] focus:ring-2 focus:ring-[#D4A63A]/20"
+          >
+            {filters.map(([value, optionLabel]) => (
+              <option key={value} value={value}>{optionLabel}</option>
+            ))}
+          </select>
+        </label>
+      )}
+      <p className="shrink-0 text-xs text-neutral-400" aria-live="polite">
+        {count} {count === 1 ? 'result' : 'results'}
+      </p>
+    </div>
+  )
+}
 
 export default function ManagerDashboard() {
   const { branchId, selectedBranch, loading, error } = useBranch()
@@ -29,6 +159,7 @@ export default function ManagerDashboard() {
 }
 
 function ManagerOutlet({ outlet }) {
+  const queryClient = useQueryClient()
   const { user } = useAuth()
   const hasPermission = useCallback((key) => outlet.permissions.includes(key), [outlet.permissions])
   const { branchId, error: branchError, reportBranchDenied } = useBranch()
@@ -85,9 +216,16 @@ function ManagerOutlet({ outlet }) {
   }, [load])
 
   // Runs one change, shows the result, and reloads the data.
-  const act = async (fn, ok) => {
+  const act = async (fn, ok, { menuChanged = false } = {}) => {
     setError(''); setNotice('')
-    try { await fn(); setNotice(ok); await load() } catch (err) {
+    try {
+      await fn()
+      if (menuChanged) {
+        await queryClient.invalidateQueries({ queryKey: queryKeys.menu })
+      }
+      setNotice(ok)
+      await load()
+    } catch (err) {
       if (err instanceof ApiError && [403, 404].includes(err.status)) reportBranchDenied(branchId)
       setError(errorText(err, 'That change could not be saved.'))
     }
@@ -106,7 +244,7 @@ function ManagerOutlet({ outlet }) {
       list.push(['menu', 'Shared menu'])
     }
     if (hasPermission('expenses.read') || hasPermission('expenses.create') || hasPermission('expenses.approve') || hasPermission('payments.refund.approve')) {
-      list.push(['spending', 'Spending & refunds'])
+      list.push(['spending', 'Expenses & refunds'])
     }
     if (hasPermission('staff.read') || hasPermission('staff.create')) {
       list.push(['team', 'Team'])
@@ -122,6 +260,12 @@ function ManagerOutlet({ outlet }) {
   const pendingExpenses = data.expenses.filter((e) => e.status === 'PENDING')
   const maxDay = Math.max(1, ...data.daily.map((d) => d.net))
   const menuItems = data.menu.flatMap((c) => (c.items || []).map((i) => ({ ...i, category: c.name })))
+  const stockCards = useCardList(data.inventory, stockSearchText, stockMatchesFilter)
+  const tableCards = useCardList(data.tables, tableSearchText, tableMatchesFilter)
+  const pendingExpenseCards = useCardList(pendingExpenses, expenseSearchText, allCardsMatch)
+  const recentExpenseCards = useCardList(data.expenses, expenseSearchText, expenseMatchesFilter)
+  const refundCards = useCardList(data.refunds, refundSearchText, refundMatchesFilter)
+  const orderCards = useCardList(data.orders, orderSearchText, orderMatchesFilter)
 
   const attention = useMemo(() => {
     const items = []
@@ -221,48 +365,85 @@ function ManagerOutlet({ outlet }) {
 
       {currentTab === 'stock' ? (
         <div className="grid gap-8 lg:grid-cols-3">
-          <section className="space-y-3 lg:col-span-2">
-            {data.inventory.map((i) => editItem?.id === i.id ? (
-              <div key={i.id} className={`${card} grid gap-2 sm:grid-cols-4`}>
+          <section className="space-y-4 lg:col-span-2" aria-label="Stock items">
+            <CardListToolbar
+              label="stock items"
+              search={stockCards.search}
+              onSearchChange={stockCards.setSearch}
+              count={stockCards.filteredItems.length}
+              filter={stockCards.filter}
+              onFilterChange={stockCards.setFilter}
+              filters={[
+                ['ALL', 'All stock'],
+                ['LOW', 'Low stock'],
+                ['IN_STOCK', 'In stock'],
+              ]}
+            />
+            <div className="grid gap-4 sm:grid-cols-2">
+            {stockCards.visibleItems.map((i) => editItem?.id === i.id ? (
+              <div key={i.id} className={`${dashboardCard} grid gap-2 p-5 sm:col-span-2 sm:grid-cols-4`}>
                 <input className={field} aria-label="Name" value={editItem.name} onChange={(e) => setEditItem({ ...editItem, name: e.target.value })} />
                 <input className={field} aria-label="Unit" value={editItem.unit} onChange={(e) => setEditItem({ ...editItem, unit: e.target.value })} />
                 <input className={field} aria-label="Reorder level" inputMode="decimal" value={editItem.reorderLevel} onChange={(e) => setEditItem({ ...editItem, reorderLevel: num(e.target.value) })} />
                 <div className="flex gap-2">
-                  <button className={button} onClick={() => act(async () => { await managerApi.updateItem(branchId, i.id, { name: editItem.name.trim(), unit: editItem.unit.trim(), reorderLevel: Number(editItem.reorderLevel) }); setEditItem(null) }, 'Stock item saved.')}>Save</button>
-                  <button className={ghost} onClick={() => setEditItem(null)}>Cancel</button>
+                  <button className={primaryAction} onClick={() => act(async () => { await managerApi.updateItem(branchId, i.id, { name: editItem.name.trim(), unit: editItem.unit.trim(), reorderLevel: Number(editItem.reorderLevel) }); setEditItem(null) }, 'Stock item saved.')}>Save</button>
+                  <button className={secondaryAction} onClick={() => setEditItem(null)}>Cancel</button>
                 </div>
               </div>
             ) : (
-              <div key={i.id} className={`${card} flex flex-wrap items-center justify-between gap-3`}>
-                <div>
-                  <p className={`font-bold ${i.lowStock ? 'text-red-300' : ''}`}>{i.name}</p>
-                  <p className="text-sm text-neutral-400">{Number(i.quantity)} {i.unit} · reorder at {Number(i.reorderLevel)}{i.lowStock ? ' · low' : ''}</p>
+              <div key={i.id} className={`${dashboardCard} flex min-w-0 flex-col gap-5 p-5`}>
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <p className="truncate font-bold text-white">{i.name}</p>
+                    <p className="mt-1 text-xs text-neutral-400">Stock item · reorder at {Number(i.reorderLevel)} {i.unit}</p>
+                  </div>
+                  <StatusBadge className={i.lowStock ? 'border-red-500/30 bg-red-500/10 text-red-300' : 'border-green-500/30 bg-green-500/10 text-green-300'}>
+                    {i.lowStock ? 'Low stock' : 'In stock'}
+                  </StatusBadge>
                 </div>
-                <div className="flex flex-wrap gap-2">
-                  {hasPermission('inventory.adjust') ? (
-                    <>
-                      <button className={ghost} onClick={() => act(() => managerApi.adjustStock(branchId, i.id, 1, 'Manual adjustment'), 'Stock updated.')}>+1</button>
-                      <button className={ghost} onClick={() => act(() => managerApi.adjustStock(branchId, i.id, -1, 'Manual adjustment'), 'Stock updated.')}>−1</button>
-                    </>
-                  ) : null}
-                  {hasPermission('inventory.update') ? (
-                    <>
-                      <button className={ghost} onClick={() => setEditItem({ id: i.id, name: i.name, unit: i.unit, reorderLevel: String(Number(i.reorderLevel)) })}>Edit</button>
-                      <button className={ghost} onClick={() => confirmThen(`Remove ${i.name} from stock? Its history is kept.`, () => act(() => managerApi.archiveItem(branchId, i.id), 'Stock item removed.'))}>Remove</button>
-                    </>
-                  ) : null}
+                <div className="flex items-end justify-between gap-3 border-t border-white/10 pt-4">
+                  <div>
+                    <p className="text-xs font-medium uppercase tracking-wide text-neutral-500">On hand</p>
+                    <p className="mt-1 text-2xl font-bold text-[#E0B246]">{Number(i.quantity)} <span className="text-sm font-medium text-neutral-300">{i.unit}</span></p>
+                  </div>
+                  <div className="flex flex-wrap justify-end gap-2">
+                    {hasPermission('inventory.adjust') ? (
+                      <>
+                        <button className={secondaryAction} onClick={() => act(() => managerApi.adjustStock(branchId, i.id, 1, 'Manual adjustment'), 'Stock updated.')}>+1</button>
+                        <button className={secondaryAction} onClick={() => act(() => managerApi.adjustStock(branchId, i.id, -1, 'Manual adjustment'), 'Stock updated.')}>−1</button>
+                      </>
+                    ) : null}
+                    {hasPermission('inventory.update') ? (
+                      <>
+                        <button className={secondaryAction} onClick={() => setEditItem({ id: i.id, name: i.name, unit: i.unit, reorderLevel: String(Number(i.reorderLevel)) })}>Edit</button>
+                        <button className={secondaryAction} onClick={() => confirmThen(`Remove ${i.name} from stock? Its history is kept.`, () => act(() => managerApi.archiveItem(branchId, i.id), 'Stock item removed.'))}>Remove</button>
+                      </>
+                    ) : null}
+                  </div>
                 </div>
               </div>
             ))}
-            {data.inventory.length === 0 ? <Empty>No stock items yet.</Empty> : null}
+            {stockCards.filteredItems.length === 0 ? (
+              <div className="sm:col-span-2">
+                <Empty>{data.inventory.length === 0 ? 'No stock items yet.' : 'No stock items match your search or filter.'}</Empty>
+              </div>
+            ) : null}
+            </div>
+            <Pagination
+              currentPage={stockCards.currentPage}
+              totalPages={stockCards.totalPages}
+              totalItems={stockCards.filteredItems.length}
+              pageSize={CARD_PAGE_SIZE}
+              onPageChange={stockCards.setPage}
+            />
           </section>
           {hasPermission('inventory.update') ? (
-            <section className={`${card} h-fit space-y-2`}>
+            <section className={`${dashboardCard} h-fit space-y-2`}>
               <p className="font-bold">Add a stock item</p>
               <input className={field} placeholder="Name (e.g. Basmati Rice)" value={newItem.name} onChange={(e) => setNewItem({ ...newItem, name: e.target.value })} />
               <input className={field} placeholder="Unit (kg, litre, piece)" value={newItem.unit} onChange={(e) => setNewItem({ ...newItem, unit: e.target.value })} />
               <input className={field} placeholder="Reorder level" inputMode="decimal" value={newItem.reorderLevel} onChange={(e) => setNewItem({ ...newItem, reorderLevel: num(e.target.value) })} />
-              <button className={button} disabled={!newItem.name.trim() || !newItem.unit.trim() || newItem.reorderLevel === ''} onClick={() => act(async () => {
+              <button className={primaryAction} disabled={!newItem.name.trim() || !newItem.unit.trim() || newItem.reorderLevel === ''} onClick={() => act(async () => {
                 await managerApi.addItem(branchId, { name: newItem.name.trim(), unit: newItem.unit.trim(), reorderLevel: Number(newItem.reorderLevel) })
                 setNewItem({ name: '', unit: '', reorderLevel: '' })
               }, 'Stock item added.')}>Add item</button>
@@ -273,26 +454,44 @@ function ManagerOutlet({ outlet }) {
 
       {currentTab === 'tables' ? (
         <div className="grid gap-8 lg:grid-cols-3">
-          <section className="grid gap-4 sm:grid-cols-2 lg:col-span-2">
-            {data.tables.map((t) => editTable?.id === t.id ? (
-              <div key={t.id} className={`${card} space-y-2`}>
+          <section className="space-y-4 lg:col-span-2" aria-label="Restaurant tables">
+            <CardListToolbar
+              label="tables"
+              search={tableCards.search}
+              onSearchChange={tableCards.setSearch}
+              count={tableCards.filteredItems.length}
+              filter={tableCards.filter}
+              onFilterChange={tableCards.setFilter}
+              filters={[
+                ['ALL', 'All statuses'],
+                ...TABLE_STATUSES.map((status) => [status, status]),
+              ]}
+            />
+            <div className="grid gap-4 sm:grid-cols-2">
+            {tableCards.visibleItems.map((t) => editTable?.id === t.id ? (
+              <div key={t.id} className={`${dashboardCard} space-y-2 p-5`}>
                 <input className={field} aria-label="Table label" value={editTable.label} onChange={(e) => setEditTable({ ...editTable, label: e.target.value })} />
                 <input className={field} aria-label="Seats" inputMode="numeric" value={editTable.capacity} onChange={(e) => setEditTable({ ...editTable, capacity: num(e.target.value) })} />
                 <div className="flex gap-2">
-                  <button className={button} onClick={() => act(async () => { await floorApi.updateTable(branchId, t.id, { label: editTable.label.trim(), capacity: Number(editTable.capacity) }); setEditTable(null) }, 'Table saved.')}>Save</button>
-                  <button className={ghost} onClick={() => setEditTable(null)}>Cancel</button>
+                  <button className={primaryAction} onClick={() => act(async () => { await floorApi.updateTable(branchId, t.id, { label: editTable.label.trim(), capacity: Number(editTable.capacity) }); setEditTable(null) }, 'Table saved.')}>Save</button>
+                  <button className={secondaryAction} onClick={() => setEditTable(null)}>Cancel</button>
                 </div>
               </div>
             ) : (
-              <div key={t.id} className={card}>
-                <p className="font-bold">{t.label} <span className="text-sm font-normal text-neutral-400">· {t.capacity} seats</span></p>
-                <p className="text-sm text-[#D4A63A]">{t.status}</p>
-                <p className="mt-1 text-xs text-neutral-400">{t.waiter ? `Waiter: ${t.waiter}` : 'No waiter assigned'}</p>
-                <div className="mt-3 flex flex-wrap gap-2">
+              <div key={t.id} className={`${dashboardCard} flex flex-col gap-4 p-5`}>
+                <div className="flex items-start justify-between gap-3">
+                  <div>
+                    <p className="text-lg font-bold text-white">{t.label}</p>
+                    <p className="mt-1 text-sm text-neutral-400">{t.capacity} seats</p>
+                  </div>
+                  <StatusBadge className={TABLE_STATUS_STYLE[t.status] ?? 'border-white/10 bg-white/5 text-neutral-300'}>{t.status}</StatusBadge>
+                </div>
+                <p className="border-t border-white/10 pt-3 text-sm text-neutral-300">{t.waiter ? `Waiter: ${t.waiter}` : 'No waiter assigned'}</p>
+                <div className="flex flex-wrap gap-2">
                   {hasPermission('tables.allocate') ? (
                     <>
-                      <button className={ghost} onClick={() => setEditTable({ id: t.id, label: t.label, capacity: String(t.capacity) })}>Edit</button>
-                      <button className={ghost} disabled={t.status !== 'AVAILABLE'} title={t.status !== 'AVAILABLE' ? 'Only available tables can be removed' : ''}
+                      <button className={secondaryAction} onClick={() => setEditTable({ id: t.id, label: t.label, capacity: String(t.capacity) })}>Edit</button>
+                      <button className={secondaryAction} disabled={t.status !== 'AVAILABLE'} title={t.status !== 'AVAILABLE' ? 'Only available tables can be removed' : ''}
                         onClick={() => confirmThen(`Remove table ${t.label}?`, () => act(() => floorApi.deleteTable(branchId, t.id), 'Table removed.'))}>Remove</button>
                     </>
                   ) : null}
@@ -300,20 +499,32 @@ function ManagerOutlet({ outlet }) {
                 {hasPermission('tables.allocate') ? (
                   <div className="mt-2 flex flex-wrap gap-1">
                     {TABLE_STATUSES.filter((s) => s !== t.status).map((s) => (
-                      <button key={s} className={ghost} onClick={() => act(() => floorApi.setTableStatus(branchId, t.id, s), 'Table status updated.')}>{s}</button>
+                      <button key={s} className={secondaryAction} onClick={() => act(() => floorApi.setTableStatus(branchId, t.id, s), 'Table status updated.')}>{s}</button>
                     ))}
                   </div>
                 ) : null}
               </div>
             ))}
-            {data.tables.length === 0 ? <Empty>No tables set up yet.</Empty> : null}
+            {tableCards.filteredItems.length === 0 ? (
+              <div className="sm:col-span-2">
+                <Empty>{data.tables.length === 0 ? 'No tables set up yet.' : 'No tables match your search or filter.'}</Empty>
+              </div>
+            ) : null}
+            </div>
+            <Pagination
+              currentPage={tableCards.currentPage}
+              totalPages={tableCards.totalPages}
+              totalItems={tableCards.filteredItems.length}
+              pageSize={CARD_PAGE_SIZE}
+              onPageChange={tableCards.setPage}
+            />
           </section>
           {hasPermission('tables.allocate') ? (
-            <section className={`${card} h-fit space-y-2`}>
+            <section className={`${dashboardCard} h-fit space-y-2`}>
               <p className="font-bold">Add a table</p>
               <input className={field} placeholder="Label (e.g. T7)" value={newTable.label} onChange={(e) => setNewTable({ ...newTable, label: e.target.value })} />
               <input className={field} placeholder="Seats (1–30)" inputMode="numeric" value={newTable.capacity} onChange={(e) => setNewTable({ ...newTable, capacity: num(e.target.value) })} />
-              <button className={button} disabled={!newTable.label.trim()} onClick={() => act(async () => {
+              <button className={primaryAction} disabled={!newTable.label.trim()} onClick={() => act(async () => {
                 await floorApi.createTable(branchId, { label: newTable.label.trim(), capacity: Number(newTable.capacity) })
                 setNewTable({ label: '', capacity: '4' })
               }, 'Table added.')}>Add table</button>
@@ -398,7 +609,7 @@ function ManagerOutlet({ outlet }) {
                     await menuApi.addCategory({ name: newCat.name.trim(), sortOrder: Number(newCat.sortOrder || (data.menu.length + 1)) })
                     setNewCat({ name: '', sortOrder: '0' })
                     setShowAddCat(false)
-                  }, 'Category created successfully.')}
+                  }, 'Category created successfully.', { menuChanged: true })}
                   className={button}
                 >
                   Create Category
@@ -503,7 +714,7 @@ function ManagerOutlet({ outlet }) {
                     })
                     setNewDish({ categoryId: '', name: '', description: '', price: '', taxRate: '5.0', available: true })
                     setShowAddItem(false)
-                  }, 'Dish added to menu.')}
+                  }, 'Dish added to menu.', { menuChanged: true })}
                   className={button}
                 >
                   Publish to Menu
@@ -632,7 +843,7 @@ function ManagerOutlet({ outlet }) {
                                       await menuApi.updatePrice(i.id, Number(editMenu.price))
                                     }
                                     setEditMenu(null)
-                                  }, 'Dish updated.')}
+                                  }, 'Dish updated.', { menuChanged: true })}
                                 >
                                   Save Changes
                                 </button>
@@ -670,7 +881,11 @@ function ManagerOutlet({ outlet }) {
                                   {hasPermission('menu.availability.update') ? (
                                     <button
                                       className="flex items-center gap-1 rounded-lg border border-white/10 bg-white/5 px-2.5 py-1 text-xs font-medium text-neutral-300 transition hover:bg-white/10 active:scale-95"
-                                      onClick={() => act(() => menuApi.setAvailability(i.id, !i.available), i.available ? 'Dish switched off.' : 'Dish switched on.')}
+                                      onClick={() => act(
+                                        () => menuApi.setAvailability(i.id, !i.available),
+                                        i.available ? 'Dish switched off.' : 'Dish switched on.',
+                                        { menuChanged: true }
+                                      )}
                                       title={i.available ? 'Switch off for customer orders' : 'Make available for orders'}
                                     >
                                       {i.available ? <EyeOff className="h-3.5 w-3.5 text-amber-400" /> : <Eye className="h-3.5 w-3.5 text-green-400" />}
@@ -707,34 +922,46 @@ function ManagerOutlet({ outlet }) {
       {currentTab === 'spending' ? (
         <div className="grid gap-8 lg:grid-cols-2">
           <section className="space-y-3">
-            <h3 className="font-bold">Expenses to approve</h3>
-            {pendingExpenses.map((e) => (
-              <div key={e.id} className={`${card} space-y-2`}>
+            <h3 className="border-b border-white/10 pb-3 font-serif text-lg font-bold text-white">Expenses to approve</h3>
+            <CardListToolbar
+              label="pending expenses"
+              search={pendingExpenseCards.search}
+              onSearchChange={pendingExpenseCards.setSearch}
+              count={pendingExpenseCards.filteredItems.length}
+            />
+            {pendingExpenseCards.visibleItems.map((e) => (
+              <div key={e.id} className={`${dashboardCard} space-y-3 p-5`}>
                 {editExpense?.id === e.id ? (
                   <div className="space-y-2">
                     <input className={field} aria-label="Category" value={editExpense.category} onChange={(x) => setEditExpense({ ...editExpense, category: x.target.value })} />
                     <input className={field} aria-label="Amount" inputMode="decimal" value={editExpense.amount} onChange={(x) => setEditExpense({ ...editExpense, amount: num(x.target.value) })} />
                     <input className={field} aria-label="Description" value={editExpense.description} onChange={(x) => setEditExpense({ ...editExpense, description: x.target.value })} />
                     <div className="flex gap-2">
-                      <button className={button} onClick={() => act(async () => { await managerApi.updateExpense(branchId, e.id, { category: editExpense.category.trim(), amount: Number(editExpense.amount), description: editExpense.description.trim() }); setEditExpense(null) }, 'Expense saved.')}>Save</button>
-                      <button className={ghost} onClick={() => setEditExpense(null)}>Cancel</button>
+                      <button className={primaryAction} onClick={() => act(async () => { await managerApi.updateExpense(branchId, e.id, { category: editExpense.category.trim(), amount: Number(editExpense.amount), description: editExpense.description.trim() }); setEditExpense(null) }, 'Expense saved.')}>Save</button>
+                      <button className={secondaryAction} onClick={() => setEditExpense(null)}>Cancel</button>
                     </div>
                   </div>
                 ) : (
                   <>
-                    <p>{e.category} · ₹{money(e.amount)}</p>
-                    <p className="text-sm text-neutral-400">{e.description}</p>
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <p className="font-semibold text-white">{e.category}</p>
+                        <p className="mt-1 text-xl font-bold text-[#E0B246]">₹{money(e.amount)}</p>
+                      </div>
+                      <StatusBadge className="border-[#D4A63A]/30 bg-[#D4A63A]/10 text-[#E0B246]">Expense · Pending</StatusBadge>
+                    </div>
+                    <p className="border-t border-white/10 pt-3 text-sm text-neutral-300">{e.description}</p>
                     <div className="flex flex-wrap gap-2">
                       {hasPermission('expenses.approve') && e.created_by !== user?.id ? (
                         <>
-                          <button className={button} onClick={() => act(() => managerApi.decideExpense(branchId, e.id, true), 'Expense approved.')}>Approve</button>
-                          <button className={ghost} onClick={() => act(() => managerApi.decideExpense(branchId, e.id, false), 'Expense rejected.')}>Reject</button>
+                          <button className={primaryAction} onClick={() => act(() => managerApi.decideExpense(branchId, e.id, true), 'Expense approved.')}>Approve</button>
+                          <button className={secondaryAction} onClick={() => act(() => managerApi.decideExpense(branchId, e.id, false), 'Expense rejected.')}>Reject</button>
                         </>
                       ) : null}
                       {hasPermission('expenses.create') && e.created_by === user?.id ? (
                         <>
-                          <button className={ghost} onClick={() => setEditExpense({ id: e.id, category: e.category, amount: String(Number(e.amount)), description: e.description })}>Edit</button>
-                          <button className={ghost} onClick={() => confirmThen('Delete this expense?', () => act(() => managerApi.deleteExpense(branchId, e.id), 'Expense deleted.'))}>Delete</button>
+                          <button className={secondaryAction} onClick={() => setEditExpense({ id: e.id, category: e.category, amount: String(Number(e.amount)), description: e.description })}>Edit</button>
+                          <button className={secondaryAction} onClick={() => confirmThen('Delete this expense?', () => act(() => managerApi.deleteExpense(branchId, e.id), 'Expense deleted.'))}>Delete</button>
                         </>
                       ) : null}
                     </div>
@@ -743,37 +970,104 @@ function ManagerOutlet({ outlet }) {
                 )}
               </div>
             ))}
-            {pendingExpenses.length === 0 ? <Empty>Nothing waiting for approval.</Empty> : null}
+            {pendingExpenseCards.filteredItems.length === 0 ? (
+              <Empty>{pendingExpenses.length === 0 ? 'Nothing waiting for approval.' : 'No pending expenses match your search.'}</Empty>
+            ) : null}
+            <Pagination
+              currentPage={pendingExpenseCards.currentPage}
+              totalPages={pendingExpenseCards.totalPages}
+              totalItems={pendingExpenseCards.filteredItems.length}
+              pageSize={CARD_PAGE_SIZE}
+              onPageChange={pendingExpenseCards.setPage}
+            />
 
-            <h3 className="pt-4 font-bold">Recent expenses</h3>
-            {data.expenses.slice(0, 8).map((e) => (
-              <div key={e.id} className={`${card} flex justify-between text-sm`}>
-                <span>{e.category} · ₹{money(e.amount)}</span>
-                <span className={STATUS_STYLE[e.status] ?? ''}>{e.status}</span>
+            <h3 className="border-b border-white/10 pb-3 pt-5 font-serif text-lg font-bold text-white">Recent Expenses</h3>
+            <CardListToolbar
+              label="expenses"
+              search={recentExpenseCards.search}
+              onSearchChange={recentExpenseCards.setSearch}
+              count={recentExpenseCards.filteredItems.length}
+              filter={recentExpenseCards.filter}
+              onFilterChange={recentExpenseCards.setFilter}
+              filters={[
+                ['ALL', 'All statuses'],
+                ['PENDING', 'Pending'],
+                ['APPROVED', 'Approved'],
+                ['REJECTED', 'Rejected'],
+              ]}
+            />
+            {recentExpenseCards.visibleItems.map((e) => (
+              <div key={e.id} className={`${dashboardCard} flex flex-wrap items-center justify-between gap-3 p-4`}>
+                <div>
+                  <p className="font-semibold text-white">{e.category}</p>
+                  <p className="mt-1 text-lg font-bold text-[#E0B246]">₹{money(e.amount)}</p>
+                </div>
+                <StatusBadge className={e.status === 'APPROVED' ? 'border-green-500/30 bg-green-500/10 text-green-300' : e.status === 'REJECTED' ? 'border-red-500/30 bg-red-500/10 text-red-300' : 'border-[#D4A63A]/30 bg-[#D4A63A]/10 text-[#E0B246]'}>
+                  Expense · {e.status}
+                </StatusBadge>
               </div>
             ))}
+            {recentExpenseCards.filteredItems.length === 0 ? (
+              <Empty>{data.expenses.length === 0 ? 'No expenses recorded yet.' : 'No expenses match your search or filter.'}</Empty>
+            ) : null}
+            <Pagination
+              currentPage={recentExpenseCards.currentPage}
+              totalPages={recentExpenseCards.totalPages}
+              totalItems={recentExpenseCards.filteredItems.length}
+              pageSize={CARD_PAGE_SIZE}
+              onPageChange={recentExpenseCards.setPage}
+            />
           </section>
 
           <section className="space-y-3">
-            <h3 className="font-bold">Refunds to approve</h3>
-            {data.refunds.map((r) => (
-              <div key={r.id} className={`${card} space-y-2`}>
-                <p>₹{money(r.amount)} · {r.reason}</p>
-                <div className="flex gap-2">
-                  <button className={button} onClick={() => act(() => managerApi.decideRefund(branchId, r.id, true), 'Refund approved.')}>Approve</button>
-                  <button className={ghost} onClick={() => act(() => managerApi.decideRefund(branchId, r.id, false), 'Refund rejected.')}>Reject</button>
+            <h3 className="border-b border-white/10 pb-3 font-serif text-lg font-bold text-white">Refunds to approve</h3>
+            <CardListToolbar
+              label="refunds"
+              search={refundCards.search}
+              onSearchChange={refundCards.setSearch}
+              count={refundCards.filteredItems.length}
+              filter={refundCards.filter}
+              onFilterChange={refundCards.setFilter}
+              filters={[
+                ['ALL', 'All refunds'],
+                ['WITH_REASON', 'With reason'],
+                ['NO_REASON', 'No reason'],
+              ]}
+            />
+            {refundCards.visibleItems.map((r) => (
+              <div key={r.id} className={`${dashboardCard} space-y-4 p-5`}>
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div>
+                    <p className="font-semibold text-white">Refund request</p>
+                    <p className="mt-1 text-xl font-bold text-[#E0B246]">₹{money(r.amount)}</p>
+                  </div>
+                  <StatusBadge className="border-[#D4A63A]/30 bg-[#D4A63A]/10 text-[#E0B246]">Refund · Pending</StatusBadge>
+                </div>
+                <p className="border-t border-white/10 pt-3 text-sm text-neutral-300">{r.reason}</p>
+                <div className="flex flex-wrap gap-2">
+                  <button className={primaryAction} onClick={() => act(() => managerApi.decideRefund(branchId, r.id, true), 'Refund approved.')}>Approve</button>
+                  <button className={secondaryAction} onClick={() => act(() => managerApi.decideRefund(branchId, r.id, false), 'Refund rejected.')}>Reject</button>
                 </div>
               </div>
             ))}
-            {data.refunds.length === 0 ? <Empty>No refunds waiting.</Empty> : null}
+            {refundCards.filteredItems.length === 0 ? (
+              <Empty>{data.refunds.length === 0 ? 'No refunds waiting.' : 'No refunds match your search or filter.'}</Empty>
+            ) : null}
+            <Pagination
+              currentPage={refundCards.currentPage}
+              totalPages={refundCards.totalPages}
+              totalItems={refundCards.filteredItems.length}
+              pageSize={CARD_PAGE_SIZE}
+              onPageChange={refundCards.setPage}
+            />
 
             {hasPermission('expenses.create') ? (
-              <div className={`${card} mt-4 space-y-2`}>
-                <p className="font-bold">Record an expense</p>
+              <div className={`${dashboardCard} mt-5 space-y-3 border-[#D4A63A]/30 p-5`}>
+                <p className="font-serif font-bold text-white">Record an Expense</p>
                 <input className={field} placeholder="Category (e.g. Utilities)" value={expense.category} onChange={(e) => setExpense({ ...expense, category: e.target.value })} />
                 <input className={field} placeholder="Amount" inputMode="decimal" value={expense.amount} onChange={(e) => setExpense({ ...expense, amount: num(e.target.value) })} />
                 <input className={field} placeholder="Description" value={expense.description} onChange={(e) => setExpense({ ...expense, description: e.target.value })} />
-                <button className={button} onClick={() => act(async () => {
+                <button className={primaryAction} onClick={() => act(async () => {
                   await managerApi.recordExpense(branchId, { category: expense.category.trim(), amount: Number(expense.amount), description: expense.description.trim() })
                   setExpense({ category: '', amount: '', description: '' })
                 }, 'Expense saved for approval.')}>Save expense</button>
@@ -829,29 +1123,64 @@ function ManagerOutlet({ outlet }) {
       ) : null}
 
       {currentTab === 'orders' && (
-        <section className="space-y-3" aria-label="Outlet orders">
-          {data.orders.length === 0 && <Empty>No orders for this outlet.</Empty>}
-          {data.orders.map((order) => {
-            const next = ORDER_NEXT[order.status]
-            const canCancel = hasPermission('orders.cancel') && !['COMPLETED', 'CANCELLED'].includes(order.status)
-            return (
-              <div key={order.id} className={`${card} space-y-2`}>
-                <p className="font-semibold">Order {order.id.slice(0, 8)}</p>
-                <p className="text-sm">{order.status} · ₹{money(order.total)}</p>
-                <div className="flex flex-wrap gap-2">
-                  {next && hasPermission('orders.update') && (
-                    <button type="button" className={button}
-                      onClick={() => act(() => ordersApi.setStatus(order.id, next.to), 'Order updated.')}>{next.label}</button>
-                  )}
-                  {canCancel && (
-                    <button type="button" className={ghost} onClick={() =>
-                      confirmThen('Cancel this order?', () => act(() => ordersApi.setStatus(order.id, 'CANCELLED'), 'Order cancelled.'))
-                    }>Cancel order</button>
-                  )}
+        <section className="space-y-4" aria-label="Outlet orders">
+          <h3 className="border-b border-white/10 pb-3 font-serif text-lg font-bold text-white">Orders</h3>
+          <CardListToolbar
+            label="orders"
+            search={orderCards.search}
+            onSearchChange={orderCards.setSearch}
+            count={orderCards.filteredItems.length}
+            filter={orderCards.filter}
+            onFilterChange={orderCards.setFilter}
+            filters={[
+              ['ALL', 'All statuses'],
+              ...ORDER_FILTERS.map((status) => [status, status]),
+            ]}
+          />
+          <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">
+            {orderCards.visibleItems.map((order) => {
+              const next = ORDER_NEXT[order.status]
+              const canCancel = hasPermission('orders.cancel') && !['COMPLETED', 'CANCELLED'].includes(order.status)
+              return (
+                <div key={order.id} className={`${dashboardCard} flex flex-col justify-between gap-5 p-5`}>
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-semibold uppercase tracking-wide text-neutral-500">Order</p>
+                      <p className="mt-1 font-bold text-white">#{order.id.slice(0, 8)}</p>
+                    </div>
+                    <StatusBadge className={ORDER_STATUS_STYLE[order.status] ?? 'border-white/10 bg-white/5 text-neutral-300'}>{order.status}</StatusBadge>
+                  </div>
+                  <div className="border-t border-white/10 pt-4">
+                    <p className="text-xs font-medium uppercase tracking-wide text-neutral-500">Order total</p>
+                    <p className="mt-1 text-2xl font-bold text-[#E0B246]">₹{money(order.total)}</p>
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    {next && hasPermission('orders.update') && (
+                      <button type="button" className={primaryAction}
+                        onClick={() => act(() => ordersApi.setStatus(order.id, next.to), 'Order updated.')}>{next.label}</button>
+                    )}
+                    {canCancel && (
+                      <button type="button" className={secondaryAction} onClick={() =>
+                        confirmThen('Cancel this order?', () => act(() => ordersApi.setStatus(order.id, 'CANCELLED'), 'Order cancelled.'))
+                      }>Cancel order</button>
+                    )}
+                  </div>
                 </div>
+              )
+            })}
+            {orderCards.filteredItems.length === 0 && (
+              <div className="sm:col-span-2 xl:col-span-3">
+                <Empty>{data.orders.length === 0 ? 'No orders for this outlet.' : 'No orders match your search or filter.'}</Empty>
               </div>
-            )
-          })}
+            )}
+          </div>
+          <Pagination
+            currentPage={orderCards.currentPage}
+            totalPages={orderCards.totalPages}
+            totalItems={orderCards.filteredItems.length}
+            pageSize={CARD_PAGE_SIZE}
+            onPageChange={orderCards.setPage}
+          />
         </section>
       )}
       {currentTab === 'reservations' && (

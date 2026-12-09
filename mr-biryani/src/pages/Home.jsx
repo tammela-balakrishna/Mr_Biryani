@@ -21,7 +21,7 @@ import {
   X,
 } from 'lucide-react'
 import { addToCart, getCart } from '../utils/cart'
-import { api } from '../api/client'
+import { useMenuQuery } from '../api/queries'
 import { useAuth } from '../auth/AuthContext'
 import { useBranchContext } from '../context/BranchContext'
 import { MotionStyles, Reveal, SafeImg } from '../components/Motion'
@@ -90,14 +90,18 @@ export default function Home({ initialSection }) {
   const urlBranchId = searchParams.get('branchId')
   const { branchId: activeBranchId } = useBranchContext()
   const branchId = urlBranchId || activeBranchId
+  const menuQuery = useMenuQuery()
+  const liveCategories = menuQuery.data?.categories
+  const hasLiveMenu = Array.isArray(liveCategories) && liveCategories.length > 0
+  const menu = hasLiveMenu ? liveCategories : DEFAULT_MENU
+  const loadError =
+    menuQuery.isError && !hasLiveMenu ? 'Live menu could not be loaded. Showing the saved menu.' : ''
 
   // Menu State
   const menuRef = useRef(null)
   const [menuInView, setMenuInView] = useState(false)
-  const [menu, setMenu] = useState(DEFAULT_MENU)
-  const [activeCategory, setActiveCategory] = useState(DEFAULT_MENU[0].name)
+  const [activeCategorySelection, setActiveCategorySelection] = useState(DEFAULT_MENU[0].name)
   const [menuSearch, setMenuSearch] = useState('')
-  const [loadError, setLoadError] = useState('')
   const [cart, setCart] = useState(() => getCart())
   const [recentlyAddedId, setRecentlyAddedId] = useState(null)
   const [cartBarCollapsed, setCartBarCollapsed] = useState(false)
@@ -129,26 +133,6 @@ export default function Home({ initialSection }) {
     }
   }, [initialSection])
 
-  // Fetch Menu from API (updates live from database)
-  useEffect(() => {
-    api.get('/api/v1/menu')
-      .then((data) => {
-        const categories = data?.categories || []
-        if (categories.length > 0) {
-          setMenu(categories)
-          setActiveCategory((curr) => {
-            const exists = categories.some((c) => c.name === curr)
-            return exists ? curr : categories[0].name
-          })
-          setLoadError('')
-        }
-      })
-      .catch((err) => {
-        // Log softly without blocking the rendered fallback menu
-        console.warn('Live menu sync notice:', err)
-      })
-  }, [])
-
   // Sync Cart
   useEffect(() => {
     const handleCartSync = () => setCart(getCart())
@@ -161,6 +145,9 @@ export default function Home({ initialSection }) {
   }, [])
 
   const categories = useMemo(() => menu.map((c) => c.name), [menu])
+  const activeCategory = categories.includes(activeCategorySelection)
+    ? activeCategorySelection
+    : categories[0] || ''
 
   // Filter menu items
   const filteredItems = useMemo(() => {
@@ -385,7 +372,7 @@ export default function Home({ initialSection }) {
                 onClick={() => {
                   scrollToSection('menu')
                   const match = categories.find((c) => /biryani/i.test(c))
-                  if (match) setActiveCategory(match)
+                  if (match) setActiveCategorySelection(match)
                 }}
                 className="flex flex-col items-center text-center group cursor-pointer"
               >
@@ -495,7 +482,7 @@ export default function Home({ initialSection }) {
                     <button
                       key={category}
                       type="button"
-                      onClick={() => setActiveCategory(category)}
+                      onClick={() => setActiveCategorySelection(category)}
                       className={`px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold transition-all duration-200 backdrop-blur-sm ${
                         isActive
                           ? 'bg-[#D4A63A] text-black font-bold shadow-lg shadow-[#D4A63A]/25 scale-105'

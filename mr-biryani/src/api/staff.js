@@ -11,7 +11,8 @@ export const branchApi = {
 }
 
 export const floorApi = {
-  tables: (branchId) => api.get(`${b(branchId)}/tables`),
+  tables: (branchId, at) =>
+    api.get(`${b(branchId)}/tables${at ? `?at=${encodeURIComponent(at)}` : ''}`),
   setTableStatus: (branchId, tableId, status) => api.patch(`${b(branchId)}/tables/${tableId}/status`, { status }),
   assignWaiter: (branchId, tableId, waiterUserId) => api.post(`${b(branchId)}/tables/${tableId}/assignment`, { waiterUserId }),
   staff: (branchId) => api.get(`${b(branchId)}/staff`),

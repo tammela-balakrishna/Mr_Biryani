@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react'
 import { api, refreshSession, setAccessToken, setSessionLostHandler } from '../api/client'
+import { queryClient } from '../queryClient'
 
 // Authorization state comes from the server (/auth/session). The UI uses it only to show or hide
 // screens; every protected API call is still checked by the backend.
@@ -18,6 +19,7 @@ export function AuthProvider({ children }) {
 
   const signedOut = useCallback(() => {
     setAccessToken(null)
+    queryClient.clear()
     setState(ANONYMOUS)
   }, [])
 
